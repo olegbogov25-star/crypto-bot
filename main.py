@@ -41,6 +41,7 @@ TOPICS = {
     "WEB3": 5190,
     "NEWSMAKER": 4203,
     "ALPHA": 4273,
+    "VOUCHERS": 16414,
     "CHAT": 1
 }
 
@@ -818,13 +819,26 @@ def get_exchange_url(exchange, symbol="BTCUSDT", market_type="Fut"):
 
 latest_prices_cache = {}
 
+# ==================== PROMO & VOUCHER CLASSIFICATION ====================
+VOUCHER_KEYWORDS = [
+    "voucher", "ваучер", "ваучеры", "ваучера", "ваучеров",
+    "trial fund", "trial funds", "пробн", "бонус", "бонусн",
+    "position voucher", "ваучер на позицию", "ваучер позиции",
+    "mystery box", "мистери бокс", "купон", "coupon", "rebate voucher",
+    "бесплатн", "прогноз", "prediction", "задани", "task", "reward hub", "rewards hub"
+]
+
+def is_voucher_or_bonus_promo(raw_text, ai_text=""):
+    combined = f"{raw_text or ''}\n{ai_text or ''}".lower()
+    return any(kw in combined for kw in VOUCHER_KEYWORDS)
+
 def analyze_text(text):
     if not OPENROUTER_API_KEY:
         return text
     prompt = f"""
-Ты — профессиональный финансовый аналитик крипто-анонсов, промо-акций, кешбеков, квизов, торговых турниров и Web3 аирдропов.
-Найди и структурируй любые активности, лаунчпулы, баунти, раздачи, аирдропы, квизы (Quiz), розыгрыши мерча, XP-программы, турниры и Web3-квесты.
-Ответь строго одним словом "SKIP", только если это чисто техническое обслуживание сервера/биржи без бонусов или юридические судебные иски. Любые квизы, мерч, раздачи, поинты, Web3 и промо НЕ пропускай!
+Ты — профессиональный финансовый аналитик крипто-анонсов, промо-акций, ваучерных/бонусных кампаний, кешбеков, квизов, торговых турниров и Web3 аирдропов.
+Найди и структурируй любые активности, лаунчпулы, баунти, раздачи, аирдропы, квизы (Quiz), розыгрыши мерча, XP-программы, турниры, Web3-квесты, а также ваучерные/бонусные акции (ваучеры на позицию, пробные средства, бонусные монеты, задания/прогнозы с наградами).
+Ответь строго одним словом "SKIP", только если это чисто техническое обслуживание сервера/биржи без бонусов или юридические судебные иски. Любые квизы, мерч, раздачи, поинты, Web3, ваучеры, бонусы и промо НЕ пропускай!
 Сформируй отчет по форме:
 1. 📌 **Источник / Платформа:**
 2. 🏷 **Тип события / Теги:**
@@ -928,7 +942,7 @@ def process_item(item_id, raw_text, link, default_topic, msg_element=None):
     if target_topic == "BYBIT" and not official_web_link:
         official_web_link = "https://www.bybit.com"
 
-    exchange_url = get_exchange_url(target_topic) if target_topic in TOPICS and target_topic not in ["NEWS", "SPREAD", "FUNDING", "WEB3", "NEWSMAKER", "ALPHA", "CHAT"] else None
+    exchange_url = get_exchange_url(target_topic) if target_topic in TOPICS and target_topic not in ["NEWS", "SPREAD", "FUNDING", "WEB3", "NEWSMAKER", "ALPHA", "VOUCHERS", "CHAT"] else None
 
     markup = InlineKeyboardMarkup()
     if official_web_link and official_web_link.startswith("http"):
@@ -940,12 +954,18 @@ def process_item(item_id, raw_text, link, default_topic, msg_element=None):
         markup.add(InlineKeyboardButton("📱 Источник (Telegram)", url=link))
 
     send_to_topic(target_topic, ai_result, reply_markup=markup)
+
+    # Отдельный отбор и маршрутизация ваучерных/бонусных акций в ветку VOUCHERS (16414)
+    if is_voucher_or_bonus_promo(raw_text, ai_result):
+        voucher_header = f"🎟 **VOUCHER / BONUS ALERT ({target_topic})**\n\n"
+        send_to_topic("VOUCHERS", voucher_header + ai_result, reply_markup=markup)
+
     time.sleep(1)
 
 def fetch_telegram_channels_promos():
     channels = {
         "BINANCE": {
-            "channels": ["Binance_UA_official", "BinanceUkrainian", "binance_announcements", "Binance_Announcements"],
+            "channels": ["Binance_UA_official", "BinanceUkrainian", "binance_announcements", "Binance_Announcements", "BinanceRussian"],
             "web3_channels": ["binanceweb3"],
             "topic": "BINANCE"
         },
@@ -955,7 +975,7 @@ def fetch_telegram_channels_promos():
             "topic": "OKX"
         },
         "BYBIT": {
-            "channels": ["bybitukrainiannews"],
+            "channels": ["bybitukrainiannews", "Bybit_Announcements", "bybit_CIS"],
             "web3_channels": [],
             "topic": "BYBIT"
         },
@@ -996,7 +1016,7 @@ def fetch_telegram_channels_promos():
                     if not res: continue
                     soup = BeautifulSoup(res.text, 'html.parser')
                     messages = soup.find_all('div', class_='tgme_widget_message')
-                    for msg in messages[-1:]:
+                    for msg in messages[-2:]:
                         msg_id_attr = msg.get('data-post', '')
                         if not msg_id_attr: continue
                         item_id = f"tg_chan_{msg_id_attr.replace('/', '_')}"
@@ -1015,7 +1035,7 @@ def fetch_telegram_channels_promos():
                     if not res: continue
                     soup = BeautifulSoup(res.text, 'html.parser')
                     messages = soup.find_all('div', class_='tgme_widget_message')
-                    for msg in messages[-1:]:
+                    for msg in messages[-2:]:
                         msg_id_attr = msg.get('data-post', '')
                         if not msg_id_attr: continue
                         item_id = f"tg_web3_{msg_id_attr.replace('/', '_')}"
@@ -1130,9 +1150,9 @@ def fetch_direct_exchange_promos():
     while True:
         try:
             binance_apis = [
-                ("https://www.binance.com/bapi/composite/v1/public/cms/article/catalog/list/query?catalogId=48&pageNo=1&pageSize=1", "BINANCE"),
-                ("https://www.binance.com/bapi/composite/v1/public/cms/article/catalog/list/query?catalogId=161&pageNo=1&pageSize=1", "BINANCE"),
-                ("https://www.binance.com/bapi/composite/v1/public/cms/article/catalog/list/query?catalogId=379&pageNo=1&pageSize=1", "BINANCE")
+                ("https://www.binance.com/bapi/composite/v1/public/cms/article/catalog/list/query?catalogId=48&pageNo=1&pageSize=2", "BINANCE"),
+                ("https://www.binance.com/bapi/composite/v1/public/cms/article/catalog/list/query?catalogId=161&pageNo=1&pageSize=2", "BINANCE"),
+                ("https://www.binance.com/bapi/composite/v1/public/cms/article/catalog/list/query?catalogId=379&pageNo=1&pageSize=2", "BINANCE")
             ]
             for api_url, top_name in binance_apis:
                 res = secure_request(api_url, timeout=8)
@@ -1140,7 +1160,7 @@ def fetch_direct_exchange_promos():
                     try:
                         data = res.json()
                         if isinstance(data, dict):
-                            for art in data.get('data', {}).get('articles', [])[:1]:
+                            for art in data.get('data', {}).get('articles', [])[:2]:
                                 art_id = f"dir_binance_{art.get('id')}"
                                 title = art.get('title', '')
                                 code = art.get('code', '')
@@ -1149,18 +1169,47 @@ def fetch_direct_exchange_promos():
                                 process_item(art_id, raw_text, link, top_name)
                     except Exception: pass
 
-            mexc_api = "https://www.mexc.com/api/support/list?categoryId=19&page=1&pageSize=1"
+            mexc_api = "https://www.mexc.com/api/support/list?categoryId=19&page=1&pageSize=2"
             res_mexc = secure_request(mexc_api, timeout=8)
             if res_mexc:
                 try:
                     mexc_data = res_mexc.json()
                     if isinstance(mexc_data, dict):
-                        for item in mexc_data.get('data', {}).get('result', [])[:1]:
+                        for item in mexc_data.get('data', {}).get('result', [])[:2]:
                             item_id = f"dir_mexc_{item.get('id')}"
                             title = item.get('title', '')
                             link = f"https://www.mexc.com/support/articles/{item.get('id')}"
                             raw_text = f"MEXC Direct API Promo / Campaign: {title}\nLink: {link}"
                             process_item(item_id, raw_text, link, "MEXC")
+                except Exception: pass
+
+            bybit_api = "https://api.bybit.com/v5/announcements/index?locale=en-US&page=1&limit=2"
+            res_bybit = secure_request(bybit_api, timeout=8)
+            if res_bybit:
+                try:
+                    bybit_data = res_bybit.json()
+                    if isinstance(bybit_data, dict):
+                        for item in bybit_data.get('result', {}).get('list', [])[:2]:
+                            title = item.get('title', '')
+                            link = item.get('url', 'https://www.bybit.com/en/announcement-info/')
+                            item_id = f"dir_bybit_{abs(hash(title + link))}"
+                            raw_text = f"Bybit Direct API Promo / Campaign: {title}\nLink: {link}"
+                            process_item(item_id, raw_text, link, "BYBIT")
+                except Exception: pass
+
+            kucoin_api = "https://www.kucoin.com/_api/cms/articles?page=1&pageSize=2&lang=en_US"
+            res_kucoin = secure_request(kucoin_api, timeout=8)
+            if res_kucoin:
+                try:
+                    kucoin_data = res_kucoin.json()
+                    if isinstance(kucoin_data, dict):
+                        for item in kucoin_data.get('items', [])[:2]:
+                            title = item.get('title', '')
+                            path = item.get('path', '')
+                            link = f"https://www.kucoin.com/announcement/{path}" if path else "https://www.kucoin.com/news"
+                            item_id = f"dir_kucoin_{item.get('id', abs(hash(title + link)))}"
+                            raw_text = f"KuCoin Direct API Promo / Campaign: {title}\nLink: {link}"
+                            process_item(item_id, raw_text, link, "KUCOIN")
                 except Exception: pass
         except Exception as e:
             print(f"Direct Promos Error: {e}")
@@ -1235,7 +1284,6 @@ def _record_spot_quote(bids, asks, volumes, sym, venue, bid_raw, ask_raw, last_r
     if a is not None and a < MIN_VALID_PRICE:
         a = None
 
-    # Если есть и bid, и ask — проверяем пересечение и аномально широкий внутренний стакан
     if b is not None and a is not None:
         if a < b:
             b, a = last_p, last_p
@@ -1251,7 +1299,6 @@ def _record_spot_quote(bids, asks, volumes, sym, venue, bid_raw, ask_raw, last_r
                     b = None
                     a = None
 
-    # Сверяем края стакана с ценой последней сделки (lastPrice)
     if last_p is not None:
         if b is not None and abs(b - last_p) / last_p > MAX_SPOT_LAST_DEVIATION:
             b = last_p
@@ -1840,6 +1887,16 @@ def monitor_spread():
                             f"🟢 {long_ex}: `${format_price(p_long_close)}` | 🔴 {short_ex}: `${format_price(p_short_close)}`{close_sp_line}\n"
                         )
 
+                    entry_sp_fixed = post_info.get("entry_spread", post_info.get("last_spread", 0.0))
+                    entry_lp_fixed = post_info.get("entry_long_p", 0.0)
+                    entry_sp_p_fixed = post_info.get("entry_short_p", 0.0)
+                    entry_fixed_line = ""
+                    if entry_lp_fixed >= MIN_VALID_PRICE and entry_sp_p_fixed >= MIN_VALID_PRICE:
+                        entry_fixed_line = (
+                            f"\n📌 **Точка входа (фикс):** Spread `{entry_sp_fixed:.2f}%` | "
+                            f"Long `${format_price(entry_lp_fixed)}` / Short `${format_price(entry_sp_p_fixed)}`"
+                        )
+
                     cooldown_mins = max(1, cd_duration // 60)
                     if close_reason == "converged":
                         header_text = "🟢 **СПРЕД СОШЕЛСЯ / ЗАКРЫТИЕ СДЕЛКИ**"
@@ -1850,7 +1907,7 @@ def monitor_spread():
 
                     convergence_text = (
                         f"{header_text}\n"
-                        f"🪙 **#{sym_name}** (Long: `{long_ex}` | Short: `{short_ex}`)\n"
+                        f"🪙 **#{sym_name}** (Long: `{long_ex}` | Short: `{short_ex}`){entry_fixed_line}"
                         f"{prices_close_str}\n"
                         f"{reason_text}\n"
                         f"⏸ _Связка поставлена на паузу ({cooldown_mins} мин) от повторных сигналов._\n\n"
@@ -2085,11 +2142,21 @@ def monitor_spread():
                 max_p_str = format_price(max_p)
 
                 if chart_key not in live_spread_posts:
+                    entry_time_str = curr_time_str
+                    entry_spread_fixed = spread
+                    entry_long_p_fixed = min_p
+                    entry_short_p_fixed = max_p
+
+                    fixed_entry_block = (
+                        f"📌 **При открытии (`{entry_time_str}`):** Spread **`{entry_spread_fixed:.2f}%`** | "
+                        f"Long `${format_price(entry_long_p_fixed)}` | Short `${format_price(entry_short_p_fixed)}`\n\n"
+                    )
                     history_lines = [f"• `{curr_time_str}` — Вход разрешен: **`{spread:.2f}%`**"]
 
                     msg_text = (
                         f"{badge}\n"
-                        f"🪙 **#{sym} | Spread: `{spread:.2f}%`** ({market_mode_label} LIVE)\n\n"
+                        f"🪙 **#{sym} | Spread: `{spread:.2f}%`** ({market_mode_label} LIVE)\n"
+                        f"{fixed_entry_block}"
                         f"🟢 **Long ({min_ex}):** `${min_p_str}` (Funding: {min_fund_str})\n"
                         f"🔴 **Short ({max_ex}):** `${max_p_str}` (Funding: {max_fund_str})\n\n"
                         f"📊 **Динамика спреда:**\n" + "\n".join(history_lines) + "\n\n"
@@ -2107,6 +2174,10 @@ def monitor_spread():
                             "min_ex": min_ex,
                             "max_ex": max_ex,
                             "sym": sym,
+                            "entry_time": entry_time_str,
+                            "entry_spread": entry_spread_fixed,
+                            "entry_long_p": entry_long_p_fixed,
+                            "entry_short_p": entry_short_p_fixed,
                             "last_spread": spread,
                             "last_long_p": min_p,
                             "last_short_p": max_p,
@@ -2120,6 +2191,16 @@ def monitor_spread():
                     msg_id = post_info["msg_id"]
                     history = post_info["history"]
 
+                    entry_time_str = post_info.get("entry_time", curr_time_str)
+                    entry_spread_fixed = post_info.get("entry_spread", post_info.get("last_spread", spread))
+                    entry_long_p_fixed = post_info.get("entry_long_p", min_p)
+                    entry_short_p_fixed = post_info.get("entry_short_p", max_p)
+
+                    fixed_entry_block = (
+                        f"📌 **При открытии (`{entry_time_str}`):** Spread **`{entry_spread_fixed:.2f}%`** | "
+                        f"Long `${format_price(entry_long_p_fixed)}` | Short `${format_price(entry_short_p_fixed)}`\n\n"
+                    )
+
                     if abs(spread - post_info["last_spread"]) >= 0.75:
                         history.append(f"• `{curr_time_str}` — Обновление: **`{spread:.2f}%`**")
                         if len(history) > 6: history.pop(0)
@@ -2127,7 +2208,8 @@ def monitor_spread():
 
                     updated_text = (
                         f"{badge}\n"
-                        f"🪙 **#{sym} | Spread: `{spread:.2f}%`** ({market_mode_label} LIVE)\n\n"
+                        f"🪙 **#{sym} | Spread: `{spread:.2f}%`** ({market_mode_label} LIVE)\n"
+                        f"{fixed_entry_block}"
                         f"🟢 **Long ({min_ex}):** `${min_p_str}` (Funding: {min_fund_str})\n"
                         f"🔴 **Short ({max_ex}):** `${max_p_str}` (Funding: {max_fund_str})\n\n"
                         f"📊 **Динамика спреда:**\n" + "\n".join(history) + "\n\n"

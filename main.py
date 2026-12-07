@@ -819,18 +819,63 @@ def get_exchange_url(exchange, symbol="BTCUSDT", market_type="Fut"):
 
 latest_prices_cache = {}
 
-# ==================== PROMO & VOUCHER CLASSIFICATION ====================
-VOUCHER_KEYWORDS = [
-    "voucher", "ваучер", "ваучеры", "ваучера", "ваучеров",
-    "trial fund", "trial funds", "пробн", "бонус", "бонусн",
-    "position voucher", "ваучер на позицию", "ваучер позиции",
-    "mystery box", "мистери бокс", "купон", "coupon", "rebate voucher",
-    "бесплатн", "прогноз", "prediction", "задани", "task", "reward hub", "rewards hub"
+# ==================== STRICT VOUCHER CLASSIFICATION ====================
+# В ветку VOUCHERS (16414) допускаются ТОЛЬКО промоакции, напрямую связанные с ваучерами,
+# ваучерами на позицию, пробными средствами (trial funds), бонусными купонами/монетами или
+# прямыми ваучерными наградами — без Web3-квестов, аирдропов, лотерей, прогнозов и партнерок.
+STRICT_VOUCHER_PATTERNS = [
+    r"\bvoucher(?:s)?\b",
+    r"ваучер\w*",
+    r"\btrial\s*fund(?:s)?\b",
+    r"пробн\w*\s+(?:средств\w*|марж\w*|капитал\w*|фонд\w*|позиц\w*)",
+    r"\bposition\s*voucher\b",
+    r"ваучер\w*\s+(?:на\s+позиц\w*|позиц\w*)",
+    r"\bcoupon(?:s)?\b",
+    r"купон\w*",
+    r"\brebate\s*voucher\b",
+    r"ваучер\w*\s+на\s+комисс\w*"
 ]
 
-def is_voucher_or_bonus_promo(raw_text, ai_text=""):
+NON_VOUCHER_NOISE_PATTERNS = [
+    r"\bweb3\b",
+    r"\bquest(?:s)?\b",
+    r"квест\w*",
+    r"\bairdrop(?:s)?\b",
+    r"аирдроп\w*",
+    r"\blottery\b",
+    r"лотере\w*",
+    r"\bprediction(?:s)?\b",
+    r"прогноз\w*",
+    r"\bkol\b",
+    r"партнерск\w*\s+программ\w*"
+]
+
+def is_voucher_or_bonus_promo(raw_text, ai_text="", target_topic=""):
+    # Отсекаем явные Web3-каналы и не-ваучерные активности
+    if (target_topic or "").upper() == "WEB3":
+        return False
+
     combined = f"{raw_text or ''}\n{ai_text or ''}".lower()
-    return any(kw in combined for kw in VOUCHER_KEYWORDS)
+    if not combined.strip():
+        return False
+
+    has_strict_voucher = any(re.search(pat, combined, flags=re.IGNORECASE) for pat in STRICT_VOUCHER_PATTERNS)
+    if not has_strict_voucher:
+        return False
+
+    # Если текст явно описывает Web3-квест / аирдроп / лотерею / прогноз / партнерку и при этом
+    # не содержит явного упоминания "voucher" / "ваучер" / "trial fund" / "пробн" / "купон", отсеиваем
+    has_explicit_voucher_word = bool(
+        re.search(r"\bvoucher(?:s)?\b|ваучер\w*|\btrial\s*fund(?:s)?\b|пробн\w*|\bcoupon(?:s)?\b|купон\w*", combined, flags=re.IGNORECASE)
+    )
+    if not has_explicit_voucher_word:
+        return False
+
+    is_pure_noise = any(re.search(pat, combined, flags=re.IGNORECASE) for pat in NON_VOUCHER_NOISE_PATTERNS)
+    if is_pure_noise and not re.search(r"\bvoucher(?:s)?\b|ваучер\w*|\btrial\s*fund(?:s)?\b|пробн\w*", combined, flags=re.IGNORECASE):
+        return False
+
+    return True
 
 def analyze_text(text):
     if not OPENROUTER_API_KEY:
@@ -955,9 +1000,9 @@ def process_item(item_id, raw_text, link, default_topic, msg_element=None):
 
     send_to_topic(target_topic, ai_result, reply_markup=markup)
 
-    # Отдельный отбор и маршрутизация ваучерных/бонусных акций в ветку VOUCHERS (16414)
-    if is_voucher_or_bonus_promo(raw_text, ai_result):
-        voucher_header = f"🎟 **VOUCHER / BONUS ALERT ({target_topic})**\n\n"
+    # Строгий отбор только ваучерных промо / пробных средств / купонов для ветки VOUCHERS (16414)
+    if is_voucher_or_bonus_promo(raw_text, ai_result, target_topic=target_topic):
+        voucher_header = f"🎟 **VOUCHER ALERT ({target_topic})**\n\n"
         send_to_topic("VOUCHERS", voucher_header + ai_result, reply_markup=markup)
 
     time.sleep(1)

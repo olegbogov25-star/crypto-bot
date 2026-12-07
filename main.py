@@ -820,9 +820,10 @@ def get_exchange_url(exchange, symbol="BTCUSDT", market_type="Fut"):
 latest_prices_cache = {}
 
 # ==================== STRICT VOUCHER CLASSIFICATION ====================
-# В ветку VOUCHERS (16414) допускаются ТОЛЬКО промоакции, напрямую связанные с ваучерами,
-# ваучерами на позицию, пробными средствами (trial funds), бонусными купонами/монетами или
-# прямыми ваучерными наградами — без Web3-квестов, аирдропов, лотерей, прогнозов и партнерок.
+# В ветку VOUCHERS (16414) допускаются ТОЛЬКО промоакции, напрямую связанные с ваучерами
+# (ваучер на позицию, ваучер на USDT/USDC/монету, пробные средства/маржа, бонусные купоны).
+# Любые партнерские/KOL/реферальные программы, лидерборды, розыгрыши/лотереи, турниры и квесты
+# жестко блокируются, даже если внутри текста мелькает слово "ваучер".
 STRICT_VOUCHER_PATTERNS = [
     r"\bvoucher(?:s)?\b",
     r"ваучер\w*",
@@ -836,43 +837,57 @@ STRICT_VOUCHER_PATTERNS = [
     r"ваучер\w*\s+на\s+комисс\w*"
 ]
 
-NON_VOUCHER_NOISE_PATTERNS = [
+VOUCHER_HARD_BLOCK_PATTERNS = [
+    # Партнерские, KOL и реферальные программы
+    r"\bkol\b",
+    r"\baffiliate(?:s)?\b",
+    r"\bpartner\s*program\b",
+    r"\breferral(?:s)?\b",
+    r"партн[её]рск\w*",
+    r"реферал\w*",
+    r"приглас\w*\s+(?:друз\w*|ког\w*|kol|партн[её]р\w*|контент-творц\w*|лидер\w*)",
+    r"привлечен\w*\s+kol",
+    # Лидерборды, турниры, состязания
+    r"\bleaderboard(?:s)?\b",
+    r"лидерборд\w*",
+    r"\btournament(?:s)?\b",
+    r"турнир\w*",
+    r"\btrading\s*competition\b",
+    r"состязан\w*",
+    # Розыгрыши, лотереи, призовые пулы
+    r"\braffle(?:s)?\b",
+    r"\bgiveaway(?:s)?\b",
+    r"\blucky\s*draw\b",
+    r"\blottery\b",
+    r"розыгрыш\w*",
+    r"лотере\w*",
+    # Web3-квесты, аирдропы, прогнозы
     r"\bweb3\b",
     r"\bquest(?:s)?\b",
     r"квест\w*",
     r"\bairdrop(?:s)?\b",
     r"аирдроп\w*",
-    r"\blottery\b",
-    r"лотере\w*",
     r"\bprediction(?:s)?\b",
-    r"прогноз\w*",
-    r"\bkol\b",
-    r"партнерск\w*\s+программ\w*"
+    r"прогноз\w*"
 ]
 
 def is_voucher_or_bonus_promo(raw_text, ai_text="", target_topic=""):
-    # Отсекаем явные Web3-каналы и не-ваучерные активности
-    if (target_topic or "").upper() == "WEB3":
+    # Отсекаем Web3-топики и общие новостные агрегаторы
+    if (target_topic or "").upper() in {"WEB3", "NEWS", "NEWSMAKER"}:
         return False
 
     combined = f"{raw_text or ''}\n{ai_text or ''}".lower()
     if not combined.strip():
         return False
 
+    # 1. Безусловный стоп-фильтр: если это партнерка/KOL/рефералка, лидерборд, розыгрыш,
+    # турнир, квест или аирдроп — в ветку VOUCHERS не пускаем ни при каких условиях
+    if any(re.search(pat, combined, flags=re.IGNORECASE) for pat in VOUCHER_HARD_BLOCK_PATTERNS):
+        return False
+
+    # 2. Должно быть прямое указание на ваучер / пробные средства / купон
     has_strict_voucher = any(re.search(pat, combined, flags=re.IGNORECASE) for pat in STRICT_VOUCHER_PATTERNS)
     if not has_strict_voucher:
-        return False
-
-    # Если текст явно описывает Web3-квест / аирдроп / лотерею / прогноз / партнерку и при этом
-    # не содержит явного упоминания "voucher" / "ваучер" / "trial fund" / "пробн" / "купон", отсеиваем
-    has_explicit_voucher_word = bool(
-        re.search(r"\bvoucher(?:s)?\b|ваучер\w*|\btrial\s*fund(?:s)?\b|пробн\w*|\bcoupon(?:s)?\b|купон\w*", combined, flags=re.IGNORECASE)
-    )
-    if not has_explicit_voucher_word:
-        return False
-
-    is_pure_noise = any(re.search(pat, combined, flags=re.IGNORECASE) for pat in NON_VOUCHER_NOISE_PATTERNS)
-    if is_pure_noise and not re.search(r"\bvoucher(?:s)?\b|ваучер\w*|\btrial\s*fund(?:s)?\b|пробн\w*", combined, flags=re.IGNORECASE):
         return False
 
     return True
